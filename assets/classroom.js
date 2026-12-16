@@ -32,7 +32,7 @@
 
   function sitDown() {
     if (seated) return;
-    room?.sit();
+    if (stage.dataset.view === "walking") room?.sit();
     seated = true;
     const returnFocus = document.activeElement === entrance && stage.dataset.view === "walking";
     entrance.textContent = "Watch intro";
@@ -66,7 +66,9 @@
   function paintHand() {
     handFrame = undefined;
     if (!handPosition || !hand.complete || !hand.naturalWidth) return;
-    const { x, y } = handPosition;
+    const bounds = stage.getBoundingClientRect();
+    const x = handPosition.x - bounds.left;
+    const y = handPosition.y - bounds.top;
     const fallbackLength = Math.min(stage.clientWidth, stage.clientHeight) * .28;
     const pencilLength = seated && room ? room.pencilScreenLength() : fallbackLength;
     const reach = Math.max(0, Math.min(1, (y / stage.clientHeight - .40) / .35));
@@ -174,8 +176,7 @@
       hideHand();
       return;
     }
-    const bounds = stage.getBoundingClientRect();
-    handPosition = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    handPosition = { x: event.clientX, y: event.clientY };
     scheduleHand();
   }, { passive: true });
   stage.addEventListener("pointerleave", hideHand);
@@ -332,9 +333,14 @@
   }
 
   canvas.addEventListener("webglcontextlost", showFallback, { once: true });
+  let resizeFrame;
   window.addEventListener("resize", () => {
-    room?.resize();
-    scheduleHand();
+    if (resizeFrame !== undefined) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = undefined;
+      room?.resize();
+      scheduleHand();
+    });
   }, { passive: true });
   sitDown();
 })();
