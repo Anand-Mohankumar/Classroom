@@ -484,7 +484,7 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
     const minute = localTime.getMinutes();
     hourHand.rotation.z = -(localTime.getHours() % 12 + minute / 60) * Math.PI / 6;
     minuteHand.rotation.z = -minute * Math.PI / 30;
-    if (progress === 1) draw();
+    if (progress === 1) requestDraw();
     clockTimer = setTimeout(refreshClock, 60000 - localTime.getSeconds() * 1000 - localTime.getMilliseconds() + 15);
   }
 
@@ -554,8 +554,9 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
   deskCover.rotation.x = -Math.PI / 2;
   deskCover.position.y = .0436;
   tableBook.add(deskCover);
-  let bookTitle = "CyberAmo's Classroom";
-  let bookColor = "#8f432f";
+  const firstBook = stage.querySelector(".notebook");
+  let bookTitle = firstBook?.textContent.trim() ?? "CyberAmo's Classroom";
+  let bookColor = firstBook?.dataset.coverColor || "#8f432f";
 
   function paintBookCover() {
     coverSurface.color.set(bookColor);
@@ -682,7 +683,16 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
     camera.lookAt(target);
   }
 
+  // Fonts, textures and clock updates can arrive together. The intro already
+  // draws every frame, and any immediate draw includes all pending changes.
+  let pendingDraw;
+  function requestDraw() {
+    if (progress === 1 && pendingDraw === undefined) pendingDraw = requestAnimationFrame(draw);
+  }
+
   function draw() {
+    cancelAnimationFrame(pendingDraw);
+    pendingDraw = undefined;
     placeCamera(progress);
     if (daylight) daylight.render(scene, camera);
     else renderer.render(scene, camera);
@@ -752,10 +762,13 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
     deskLink.style.setProperty("--book-focus-ring", `polygon(evenodd, ${[...outer, outer[0], ...inner, inner[0]].join(", ")})`);
   }
 
+  let lastWidth, lastHeight;
   function resize() {
     const width = stage.clientWidth;
     const height = stage.clientHeight;
-    if (!width || !height) return;
+    if (!width || !height || (width === lastWidth && height === lastHeight)) return;
+    lastWidth = width;
+    lastHeight = height;
     camera.aspect = width / height;
     const horizontalFit = T.MathUtils.radToDeg(2 * Math.atan(.60 / camera.aspect));
     camera.fov = Math.max(54 + 6 * ease(camera.aspect, 1.08, 1.47), horizontalFit);
@@ -823,6 +836,7 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
 
   function stop() {
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(pendingDraw);
     clearTimeout(clockTimer);
     document.removeEventListener("visibilitychange", refreshClock);
     window.removeEventListener("focus", refreshClock);
@@ -831,10 +845,11 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
   }
 
   function setBookCover(title, color) {
+    if (bookTitle === title && bookColor === color) return;
     bookTitle = title;
     bookColor = color;
     paintBookCover();
-    draw();
+    requestDraw();
   }
 
   function pencilScreenLength() {
@@ -846,8 +861,10 @@ window.createClassroomRoom = function createClassroomRoom(stage, canvas, board, 
     );
   }
 
-  sourceReady = draw;
+  sourceReady = requestDraw;
   refreshClock();
+  // Start seated with the selected cover, without rendering the doorway first.
+  progress = 1;
   resize();
   document.addEventListener("visibilitychange", refreshClock);
   window.addEventListener("focus", refreshClock);

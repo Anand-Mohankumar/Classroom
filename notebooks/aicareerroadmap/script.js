@@ -89,12 +89,21 @@ function syncReadingPosition() {
   const progress = distance > 0 ? Math.min(1, Math.max(0, scrolling.scrollTop / distance)) : 0;
   const lastSheet = chapters.at(-1);
   const bookEndSpace = Math.max(0, scrolling.clientHeight - lastSheet.getBoundingClientRect().bottom);
+  // Read the ordered sheets before changing styles. Keep positions live
+  // across font swaps, image loads and changes to the viewport.
+  const readingEdge = document.querySelector(".site-header").offsetHeight + 75;
+  let low = 0;
+  let high = chapters.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (chapters[mid].getBoundingClientRect().top <= readingEdge) low = mid + 1;
+    else high = mid;
+  }
+  const active = chapters[Math.max(0, low - 1)];
   readingLine.style.setProperty("--read", progress);
   backToTop.hidden = scrolling.scrollTop <= 0;
   backToTop.style.setProperty("--book-end-space", bookEndSpace + "px");
 
-  const readingEdge = document.querySelector(".site-header").offsetHeight + 75;
-  const active = chapters.findLast((chapter) => chapter.getBoundingClientRect().top <= readingEdge) ?? chapters[0];
   if (active.id === currentChapter) return;
 
   currentChapter = active.id;
@@ -288,19 +297,36 @@ function showLens(clientX, clientY) {
   return { x: bounds.left + x, y: bounds.top + y };
 }
 
+let lensFrame;
+let pointerX, pointerY;
+function cancelLensFrame() {
+  cancelAnimationFrame(lensFrame);
+  lensFrame = undefined;
+}
+
 function centerLens(link) {
+  cancelLensFrame();
   const bounds = link.getBoundingClientRect();
   return showLens(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
 }
 
 function hideLens() {
+  cancelLensFrame();
   if (!map.classList.contains("is-entering")) map.classList.remove("is-examining");
 }
 
 map.addEventListener("pointermove", (event) => {
   if (event.pointerType === "touch" || map.classList.contains("is-entering") || root.classList.contains("is-inking")) return;
   if (event.target.closest(".map-link")) {
-    showLens(event.clientX, event.clientY);
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    if (lensFrame !== undefined) return;
+    lensFrame = requestAnimationFrame(() => {
+      lensFrame = undefined;
+      if (!map.classList.contains("is-entering") && !root.classList.contains("is-inking")) {
+        showLens(pointerX, pointerY);
+      }
+    });
   } else {
     hideLens();
   }
@@ -376,17 +402,31 @@ searchDialog.addEventListener("click", (event) => {
   if (outside) searchDialog.close();
 });
 
-const indexedEntries = chapters.flatMap((chapter) => {
-  const chapterTitle = chapter.querySelector("h2").textContent;
-  const entries = chapter.querySelectorAll("h2, h3, h4, p, li, tbody tr");
-  return [...entries].map((element, index) => {
-    if (!element.id) element.id = chapter.id + "-note-" + (index + 1);
-    const content = element.matches("tr")
-      ? [...element.cells].map((cell) => cell.textContent.trim()).filter(Boolean).join(" · ")
-      : element.textContent.trim().replace(/\s+/g, " ");
-    return { element, chapterTitle, content, searchable: content.toLowerCase() };
+let indexedEntries;
+function searchIndex() {
+  return indexedEntries ??= chapters.flatMap((chapter) => {
+    const chapterTitle = chapter.querySelector("h2").textContent;
+    const entries = chapter.querySelectorAll("h2, h3, h4, p, li, tbody tr");
+    return [...entries].map((element, index) => {
+      if (!element.id) element.id = chapter.id + "-note-" + (index + 1);
+      const content = element.matches("tr")
+        ? [...element.cells].map((cell) => cell.textContent.trim()).filter(Boolean).join(" · ")
+        : element.textContent.trim().replace(/\s+/g, " ");
+      return { element, chapterTitle, content, searchable: content.toLowerCase() };
+    });
   });
-});
+}
+
+// Search results have stable fragment URLs. Resolve direct links before
+// the browser scrolls to them, otherwise build the index on first use.
+function resolveNoteFragment(event) {
+  if (indexedEntries || !/-note-\d+$/.test(location.hash)) return;
+  searchIndex();
+  // For an in-page hash change the browser has already looked for this ID.
+  if (event) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
+resolveNoteFragment();
+window.addEventListener("hashchange", resolveNoteFragment);
 
 function renderResults() {
   const query = input.value.trim().toLowerCase();
@@ -395,7 +435,7 @@ function renderResults() {
   if (!query) return;
 
   const words = query.split(/\s+/);
-  const matches = indexedEntries.filter((entry) => words.every((word) => entry.searchable.includes(word)));
+  const matches = searchIndex().filter((entry) => words.every((word) => entry.searchable.includes(word)));
   const visible = matches.slice(0, 35);
   if (matches.length > visible.length) {
     resultCount.textContent = "Showing " + visible.length + " of " + matches.length + " matches";
@@ -504,6 +544,7 @@ results.addEventListener("click", (event) => {
 function openSearch() {
   contentsMenu.open = false;
   searchDialog.showModal();
+  searchIndex();
   input.focus();
   input.select();
 }
